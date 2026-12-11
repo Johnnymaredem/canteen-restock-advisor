@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Canteen restock advisor</title>
+<meta name="claude:search" content="A working prescriptive analytics system that recommends how much stock a small campus canteen should order for the coming week. It cleans daily sales data, forecasts demand, then optimizes order quantities under budget, storage, waste and service-level rules, comparing alternative plans by simulation. It looks like a precision instrument panel with one horizontal scale per product and an orange pointer for each recommended order, with plain-language explanations, a start-here guide and a glossary.">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+
+<header class="band"><div class="wrap top">
+  <p id="jsWarn" style="margin:0 0 12px;padding:12px 14px;background:#ffe3d6;color:#141517;border:2px solid #ff4f00;border-radius:8px;font:16px/1.4 Arial,sans-serif"><b>The charts haven't loaded.</b> Open index.html in a web browser (Chrome, Edge or Firefox) from inside the unzipped project folder: it needs the css and js folders beside it. A file preview or plain HTML viewer won't run it.</p>
+  <div>
+    <div class="name">Canteen Restock Advisor</div>
+    <p class="mute">This tool looks at the canteen's past sales and tells you how much of each product to order next week, so you earn the most while running out less and wasting less food.</p>
+  </div>
+  <div><p class="mute" id="weekline">Plan for next week</p><h1 id="headline">Working out next week's order…</h1><p id="summary" class="summary"></p></div>
+  <div class="kpis" id="kpis"></div>
+  <details id="start" class="start"><summary>New here? Start with these 3 steps</summary><ol><li><b>Look at the order</b> just below. Each product shows how many to buy and why.</li><li><b>Change a setting</b> on the right (for example, less money) and watch the order adjust by itself.</li><li><b>Add new sales</b> in “Your data” near the bottom. The system re-checks its forecast and updates the order.</li></ol><p>“How it works” at the bottom explains the method in plain words.</p></details>
+  <small id="sampleNote">Showing sample data: 12 weeks of made-up sales for 8 canteen products. Add your own in “Your data” below.</small>
+</div></header>
+
+<main class="band" style="padding-top:0"><div class="wrap main">
+  <section class="panel" aria-labelledby="ordH">
+    <h2 id="ordH">Order this for next week</h2>
+    <p class="mute" style="margin:6px 0 0">How to read it: the grey bar is how many will probably sell, the black line is the best guess, the circle is what sold last week, and the orange pointer is how many to order.</p>
+    <div class="legend"><span><i class="lg-b"></i>will probably sell</span><span><i class="lg-m"></i>best guess</span><span><i class="lg-l"></i>sold last week</span><span><i class="lg-p"></i>order this many</span></div>
+    <div id="rows"></div>
+  </section>
+  <aside class="panel rules" aria-labelledby="rulesH">
+    <h3 id="rulesH">Your settings</h3>
+    <small>These are the canteen's limits and priorities. Move any of them and the order changes right away.</small>
+    <div class="rule"><label for="rBudget">Money available this week <span class="n" id="vBudget"></span></label><input type="range" id="rBudget"><small>How much cash you can spend on stock.</small></div>
+    <div class="rule"><label for="rSpace">Storage space <span class="n" id="vSpace"></span></label><input type="range" id="rSpace"><small>How much fits on the shelves and in the chiller. A bottle takes 1 slot; a noodle cup or pandesal pack takes 2.</small></div>
+    <div class="rule"><label for="rGood">How bad is a sold-out item? <span class="n" id="vGood"></span></label><input type="range" id="rGood" min="0" max="30" step="1"><small>Besides the lost profit, an unhappy customer may not come back. Higher means the system orders more to avoid running out.</small></div>
+    <div class="rule"><label for="rWaste">How much do you hate throwing food away? <span class="n" id="vWaste"></span></label><input type="range" id="rWaste" min="0" max="3" step="0.25"><small>1× counts spoiled food at its cost. Higher means the system orders fewer perishables (bread, bananas).</small></div>
+    <div class="rule"><label for="rServ">Minimum stock rule</label><select id="rServ" style="width:100%;margin-top:6px"><option value="0">No rule</option><option value="0.8">Have enough in 8 out of 10 weeks</option><option value="0.9">Have enough in 9 out of 10 weeks</option><option value="0.95">Have enough in 19 out of 20 weeks</option></select></div>
+    <div id="flags"></div>
+    <button class="ghost" id="resetRules" style="margin-top:12px;width:100%">Reset settings</button>
+  </aside>
+</div></main>
+
+<section class="band" style="padding-top:0"><div class="wrap panel">
+  <h2 id="optH">Four ways you could order, side by side</h2>
+  <p class="mute" style="margin:8px 0 14px">Customer demand is never certain, so each option was tested on 2,000 pretend weeks with random demand. Each bar runs from a bad week to a good week; the orange tick is the usual profit. Pick an option to put it on the purchase order.</p>
+  <div class="scroll"><table class="opts stack"><thead><tr><th>Option</th><th class="r">Costs</th><th class="r">Likely profit</th><th>Bad week to good week</th><th class="r">Customers served</th><th class="r">Missed sales</th><th class="r">Food thrown away</th></tr></thead><tbody id="optRows"></tbody></table></div>
+</div></section>
+
+<section class="band" style="padding-top:0"><div class="wrap po">
+  <div class="panel">
+    <h2>Purchase order</h2>
+    <p class="mute" id="poNote" style="margin:8px 0 12px"></p>
+    <div class="scroll"><table class="stack"><thead><tr><th>Product</th><th class="r">Quantity</th><th class="r">Unit cost</th><th class="r">Total</th></tr></thead><tbody id="poRows"></tbody></table></div>
+    <div class="btns"><button id="copyPO">Copy order as CSV</button><span class="mute" id="copyMsg" role="status" style="align-self:center"></span></div>
+    <textarea id="copyBox" aria-label="Order CSV" style="display:none;width:100%;height:120px;margin-top:10px;font:14px Geist,monospace"></textarea>
+  </div>
+  <div class="panel">
+    <h3>What changed when new data came in</h3>
+    <small>Each time you add sales or change product details, the system re-does its forecast and its order by itself, and notes the changes here.</small>
+    <ul class="log" id="log" style="margin-top:10px"></ul>
+  </div>
+</div></section>
+
+<section class="band" style="padding-top:0"><div class="wrap hist">
+  <div class="panel">
+    <div class="hh"><div><h2 id="histH">Past sales and next week's forecast</h2><small>How to read it: the last 8 weeks of sales. Grey is each day's sales, black is the weekly trend, and orange is next week's forecast with its likely range.</small></div>
+      <select id="histItem" aria-label="Product to chart"></select></div>
+    <div class="fig"><svg id="hist" role="img" aria-label="Daily sales history with forecast"></svg></div>
+  </div>
+  <div class="panel">
+    <h3 id="accH">How accurate is the forecast?</h3>
+    <small>We hid last week's sales, asked the system to guess them, then compared.</small>
+    <div class="scroll" style="margin-top:8px"><table><thead><tr><th>Product</th><th class="r">Guessed</th><th class="r">Actually sold</th><th class="r">Off by</th></tr></thead><tbody id="accRows"></tbody></table></div>
+  </div>
+</div></section>
+
+<section class="band" style="padding-top:0" id="data"><div class="wrap panel">
+  <h2>Your data</h2>
+  <p class="mute" style="margin:8px 0 0">What the system did with the data, step by step:</p>
+  <div class="pipe" id="pipe"></div>
+  <div class="data">
+    <form id="logForm" class="panel" style="background:var(--bg)">
+      <h3>Add a day's sales</h3><small>Type how many of each product sold. Leave a box empty if you don't know. Saving updates the forecast and the order.</small>
+      <div class="entry"><label>Date<input type="date" id="logDate" required></label></div>
+      <div class="entry" id="logInputs"></div>
+      <div class="btns"><button type="submit">Save and update the order</button></div>
+      <div class="msg" id="logMsg" role="status"></div>
+    </form>
+    <div class="panel" style="background:var(--bg)">
+      <h3>Or load a sales file</h3>
+      <small>A CSV file with three columns: <b>date</b> (like 2026-12-09), <b>item</b> (a code like WTR, or the product name) and <b>units</b> (how many sold). Needs at least two weeks per product. See data/sample_sales.csv for an example.</small>
+      <div class="btns"><input type="file" id="csvFile" accept=".csv,text/csv" aria-label="CSV file"></div>
+      <div class="btns"><button class="ghost" id="copyData">Copy all sales data as CSV</button><button class="ghost" id="resetData">Start over with sample data</button></div>
+      <div class="msg" id="csvMsg" role="status"></div>
+    </div>
+  </div>
+  <h3 style="margin-top:22px">Products</h3>
+  <small>Change a price, cost or size and the order updates. Ticked items are perishable: they are thrown away if unsold by the end of the week.</small>
+  <div class="scroll" style="margin-top:8px"><table class="items"><thead><tr><th>Code</th><th>Product</th><th class="r">Selling price ₱</th><th class="r">Buying cost ₱</th><th class="r">Storage slots</th><th>Perishable</th></tr></thead><tbody id="itemRows"></tbody></table></div>
+</div></section>
+
+<section class="band" style="padding-top:0"><div class="wrap panel">
+  <h2>How it works, in plain words</h2>
+  <div class="plain">
+    <div>
+      <p>Think of it as an experienced canteen manager who never gets tired of doing the maths.</p>
+      <ol>
+        <li><b>Collect:</b> it reads how many of each product sold every day.</li>
+        <li><b>Clean:</b> it fills in days with missing numbers and fixes obvious typos (like 500 instead of 50).</li>
+        <li><b>Describe:</b> it learns the patterns: Fridays are busy, Sundays are quiet, water sells more in exam week.</li>
+        <li><b>Predict:</b> it estimates how many of each product will sell next week, plus a likely range, because no one knows exactly.</li>
+        <li><b>Prescribe:</b> it works out the best order. It adds one item at a time to whichever product earns the most extra profit for the money, until extra stock stops paying off or the money or space runs out. Bread and bananas get extra care, because leftovers are thrown away.</li>
+        <li><b>Test and act:</b> it tries each option on 2,000 pretend weeks, shows the results side by side and writes the purchase order. When new sales come in, it does everything again by itself.</li>
+      </ol>
+      <p>This is <b>prescriptive analytics</b>: it doesn't just say what happened (descriptive) or what will happen (predictive). It says <b>what to do</b>, and shows what each choice would cost you.</p>
+    </div>
+    <div>
+      <h3>Words used in this app</h3>
+      <div class="scroll"><table><tbody>
+        <tr><td><b>Best guess</b></td><td>The forecast: how many will most likely sell next week.</td></tr>
+        <tr><td><b>Will probably sell</b></td><td>Sales will land inside this range about 8 times in 10.</td></tr>
+        <tr><td><b>Perishable</b></td><td>Food that spoils, like pandesal, ensaymada and bananas.</td></tr>
+        <tr><td><b>Enough in X% of weeks</b></td><td>How often the order is big enough for everyone who wants the item.</td></tr>
+        <tr><td><b>Pretend weeks</b></td><td>Random but realistic weeks used to test each option before spending real money (a simulation).</td></tr>
+        <tr><td><b>Missed sales</b></td><td>Customers who wanted an item that had already sold out.</td></tr>
+      </tbody></table></div>
+    </div>
+  </div>
+  <details class="tech"><summary>Technical details (for the report)</summary>
+  <div class="how" style="margin-top:8px">
+    <div><h3>Inputs</h3><ul><li>Structured data: daily units sold per product.</li><li>Product data: price, cost, storage slots, perishability.</li><li>Business rules: budget, storage limit, cost of a stock-out, waste aversion, minimum coverage.</li></ul></div>
+    <div><h3>Models</h3><ul><li>Cleaning: gaps filled with that weekday's median; entries above median + 5 robust SDs (1.4826 × MAD) capped.</li><li>Descriptive: day-of-week profile and 7-day averages.</li><li>Predictive: Holt's damped-trend exponential smoothing (α 0.3, β 0.05, φ 0.9) on weekday-adjusted sales; 80% interval from recent errors; backtest on the latest week.</li><li>Prescriptive: multi-product newsvendor model maximizing expected profit under budget, storage and coverage constraints (greedy marginal allocation), then Monte Carlo simulation of 2,000 weeks.</li></ul></div>
+    <div><h3>Outputs</h3><ul><li>Recommended order per item, with the reason.</li><li>Predicted impact: profit, customers served, waste.</li><li>Trade-offs between four options.</li><li>Automated action: a purchase order, re-made whenever new data arrives.</li></ul></div>
+  </div>
+  <p class="mute" style="margin-top:10px">Limits: demand is treated as roughly normal and independent between products; one delivery per week is assumed. A recommendation is only as good as the settings entered.</p>
+  </details>
+</div></section>
+<footer>Built as a prescriptive analytics project. Prices in Philippine pesos. Data stays in this browser.</footer>
+
+<script src="js/app.js"></script>
+
+</body>
+</html>
