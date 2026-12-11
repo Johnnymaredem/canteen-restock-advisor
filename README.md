@@ -20,7 +20,7 @@ No installation is needed.
 
 1. Download or clone this repository.
 2. Open `index.html` in any modern browser (Chrome, Edge, Firefox), on a computer or a phone.
-3. Sign in with a demo account:
+3. Sign in with one of these accounts:
    - **manager** / **manager123**: full access (settings, products, users, import, delete)
    - **staff** / **staff123**: view everything, add a day's sales, fix sales numbers
 4. The app opens with 12 weeks of sample sales for 8 products.
@@ -37,19 +37,19 @@ The internet is used only to load the font; the app still works offline.
 
 ## How to use
 
-The app explains itself in plain words; the **"New here? Start with these 3 steps"** box at the top is the quickest guide.
+Sign in, then use the sidebar:
 
-- **Top summary:** what to order, what it costs, the likely profit and how much food would be thrown away.
-- **Order this for next week:** each product shows how many to buy and why, in plain words.
-- **Your settings:** money available, storage space, how bad a sold-out item is, how much you hate waste, and a minimum stock rule. Move any of them and the order updates instantly.
-- **Four ways you could order:** Recommended, Less waste, Never run out and Copy last week, each tested on 2,000 pretend weeks.
-- **Purchase order:** the chosen option, ready to copy as CSV.
-- **What changed when new data came in:** when you add sales, the system updates its forecast and order by itself and lists the changes.
-- **Past sales and forecast:** a chart, the forecast's accuracy, and which days are busiest.
-- **Reports:** a weekly restock report with key findings, the recommended order and the options compared. Print it, save it as PDF, or download it as CSV.
-- **Your data:** add a day's sales, load a CSV file, view, filter, edit and delete sales records, and edit product prices, costs and sizes.
-- **Users (Manager only):** add or remove Manager and Staff accounts.
-- **How it works:** the method in plain words, a glossary, and technical details.
+| Page | What it does |
+|---|---|
+| **Dashboard** | Recommended order and cost, key indicators (expected profit, demand met, food waste, budget and storage used), sales and forecast chart, forecast accuracy and the data pipeline summary |
+| **Order plan** | Recommended quantity for each product with its likely demand and reason; constraints (budget, storage, stock-out cost, waste aversion, minimum coverage) re-optimize the order instantly |
+| **Options** | Four strategies (Recommended, Less waste, Never run out, Copy last week) simulated over 2,000 weeks; purchase order (copy as CSV); change log |
+| **Reports** | Weekly restock report: print, save as PDF, or download as CSV |
+| **Sales records** | Add daily sales, import or export CSV, and view, filter, edit or delete records |
+| **Products** | Edit price, cost, storage slots and perishability |
+| **Users** | Add or remove Manager and Staff accounts (Manager only) |
+
+Staff accounts can view every page, add daily sales and fix sales numbers. Settings, products, imports, deletions and users are limited to Managers.
 
 ### CSV format
 
