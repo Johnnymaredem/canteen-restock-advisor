@@ -1,0 +1,209 @@
+// Canteen Restock Advisor: prescriptive analytics engine and screen logic.
+// Pipeline: collect -> clean -> describe -> predict -> prescribe -> test options -> act (purchase order)
+//   sampleData / CSV / form  = collect
+//   clean()                  = clean (fill missing days, fix wrong entries)
+//   fit() + project()        = predict (damped-trend exponential smoothing)
+//   solve()                  = prescribe (best order within budget and storage)
+//   sim()                    = test each option on 2,000 pretend weeks
+//   render*()                = show the results on the page
+
+// Label table cells for the phone layout
+new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})
+
+{
+const $=s=>document.querySelector(s);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const num=n=>Math.round(n).toLocaleString('en-PH');
+const peso=n=>(n<0?'−₱':'₱')+num(Math.abs(n));
+const pct=n=>Math.round(n*100)+'%';
+const ymd=d=>`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+const pd=s=>{const [y,m,d]=s.split('-').map(Number);return new Date(y,m-1,d)};
+const add=(d,n)=>{const x=new Date(d);x.setDate(x.getDate()+n);return x};
+const short=d=>d.toLocaleDateString('en-PH',{month:'short',day:'numeric'});
+const DEF_ITEMS=[
+ {id:'WTR',name:'Bottled water 500 ml',price:20,cost:11,space:1,perish:false,base:70,trend:1,exam:1.3},
+ {id:'SOD',name:'Soft drink 290 ml',price:25,cost:15,space:1,perish:false,base:52,trend:.5,exam:1.2},
+ {id:'TEA',name:'Iced tea bottle',price:30,cost:18,space:1,perish:false,base:34,trend:1.5,exam:1.2},
+ {id:'PAN',name:'Pandesal pack of 10',price:35,cost:22,space:2,perish:true,base:38,trend:0,exam:1.1},
+ {id:'ENS',name:'Ensaymada',price:25,cost:14,space:1,perish:true,base:30,trend:-.5,exam:1.15},
+ {id:'BAN',name:'Banana, per piece',price:10,cost:5,space:1,perish:true,base:42,trend:.5,exam:1},
+ {id:'NDL',name:'Instant noodle cup',price:30,cost:19,space:2,perish:false,base:44,trend:1,exam:1.45},
+ {id:'CRK',name:'Crackers pack',price:12,cost:7,space:1,perish:false,base:50,trend:0,exam:1.25}];
+const DOW=[.25,1.1,1.05,1.05,1,1.15,.6];
+let seed=1;const rnd=()=>(seed=seed*16807%2147483647)/2147483647;
+const gauss=()=>Math.sqrt(-2*Math.log(rnd()||1e-9))*Math.cos(2*Math.PI*rnd());
+const erf=x=>{const s=Math.sign(x);x=Math.abs(x);const t=1/(1+.3275911*x);return s*(1-((((1.061405429*t-1.453152027)*t+1.421413741)*t-.284496736)*t+.254829592)*t*Math.exp(-x*x))};
+const Phi=x=>.5*(1+erf(x/Math.SQRT2));
+const invN=p=>{const a=[-39.6968302866538,220.946098424521,-275.928510446969,138.357751867269,-30.6647980661472,2.50662827745924],b=[-54.4760987982241,161.585836858041,-155.698979859887,66.8013118877197,-13.2806815528857],c=[-.00778489400243029,-.322396458041136,-2.40075827716184,-2.54973253934373,4.37466414146497,2.93816398269878],d=[.00778469570904146,.32246712907004,2.445134137143,3.75440866190742];
+ if(p<.02425){const q=Math.sqrt(-2*Math.log(p));return(((((c[0]*q+c[1])*q+c[2])*q+c[3])*q+c[4])*q+c[5])/((((d[0]*q+d[1])*q+d[2])*q+d[3])*q+1)}
+ if(p>.97575)return -invN(1-p);const q=p-.5,r=q*q;return(((((a[0]*r+a[1])*r+a[2])*r+a[3])*r+a[4])*r+a[5])*q/(((((b[0]*r+b[1])*r+b[2])*r+b[3])*r+b[4])*r+1)};
+
+function sampleData(){seed=7;const today=new Date();today.setHours(0,0,0,0);const start=add(today,-84),rows=[];
+ for(let t=0;t<84;t++){const d=add(start,t),exam=t>=56&&t<63;
+  for(const it of DEF_ITEMS){const mu=it.base*DOW[d.getDay()]*(1+.004*t*it.trend)*(exam?it.exam:1);rows.push({date:ymd(d),item:it.id,units:Math.max(0,Math.round(mu*Math.exp(.13*gauss())))})}}
+ for(let i=0;i<7;i++)rows[Math.floor(rnd()*rows.length)].units=null;
+ for(let i=0;i<2;i++){const r=rows[Math.floor(rnd()*rows.length)];if(r.units)r.units*=5}
+ return rows}
+
+const store={get(k){try{return JSON.parse(localStorage.getItem(k))}catch(e){return null}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}};
+let ITEMS=store.get('restock.items.v1')||DEF_ITEMS.map(i=>({...i}));
+let RAW=store.get('restock.data.v1');let isSample=!RAW;if(!RAW)RAW=sampleData();
+let LOG=store.get('restock.log.v1')||[];
+let rules=null,plan='rec',C,F,P,prevRec=null;
+
+function clean(raw){
+ const ds=[...new Set(raw.map(r=>r.date))].sort();const first=pd(ds[0]),last=pd(ds[ds.length-1]);
+ const dates=[];for(let d=first;d<=last;d=add(d,1))dates.push(d);
+ const pos=new Map(dates.map((d,i)=>[ymd(d),i]));const series={};let missing=0,outl=0;
+ for(const it of ITEMS){const y=dates.map(()=>null);for(const r of raw)if(r.item===it.id&&pos.has(r.date)&&r.units!=null&&isFinite(r.units))y[pos.get(r.date)]=Math.max(0,+r.units);
+  const med=[],mad=[];for(let k=0;k<7;k++){const v=y.filter((x,i)=>x!=null&&dates[i].getDay()===k).sort((a,b)=>a-b);const m=v.length?v[v.length>>1]:0;med[k]=m;const dv=v.map(x=>Math.abs(x-m)).sort((a,b)=>a-b);mad[k]=Math.max(1,dv.length?dv[dv.length>>1]:1)}
+  series[it.id]=y.map((x,i)=>{const k=dates[i].getDay();if(x==null){missing++;return med[k]}if(x>med[k]+5*mad[k]*1.4826){outl++;return med[k]}return x})}
+ return{dates,series,missing,outl,records:raw.length}}
+
+function fit(y,dw){const n=y.length,mean=y.reduce((a,b)=>a+b,0)/n||1,idx=Array(7).fill(0),cnt=Array(7).fill(0);
+ y.forEach((v,i)=>{idx[dw[i]]+=v;cnt[dw[i]]++});for(let k=0;k<7;k++)idx[k]=Math.max(.05,cnt[k]?idx[k]/cnt[k]/mean:1);
+ const a=.3,b=.05,phi=.9;let L=0,m=Math.min(7,n);for(let i=0;i<m;i++)L+=y[i]/idx[dw[i]];L/=m;let T=0;const err=[];
+ for(let i=0;i<n;i++){const f=(L+phi*T)*idx[dw[i]];err.push(y[i]-f);const Ln=a*y[i]/idx[dw[i]]+(1-a)*(L+phi*T);T=b*(Ln-L)+(1-b)*phi*T;L=Ln}
+ const e=err.slice(-28);return{L,T,idx,phi,sd:Math.sqrt(e.reduce((s,x)=>s+x*x,0)/e.length)}}
+function project(m,dws){let ph=0;const daily=dws.map((k,h)=>{ph+=m.phi**(h+1);return Math.max(0,(m.L+ph*m.T)*m.idx[k])});return{daily,mu:daily.reduce((a,b)=>a+b,0),sd:Math.max(1,m.sd*Math.sqrt(7)*1.15)}}
+
+function forecast(){const dw=C.dates.map(d=>d.getDay()),lastD=C.dates[C.dates.length-1],h=[1,2,3,4,5,6,7].map(k=>add(lastD,k));
+ return ITEMS.map(it=>{const y=C.series[it.id],m=fit(y,dw),p=project(m,h.map(d=>d.getDay()));
+  let bt=null;if(y.length>=35){const mb=fit(y.slice(0,-7),dw.slice(0,-7)),pb=project(mb,dw.slice(-7));bt={f:pb.mu,a:y.slice(-7).reduce((s,x)=>s+x,0)}}
+  return{it,...p,last:y.slice(-7).reduce((s,x)=>s+x,0),bt,h}})}
+
+function solve(r){const q=F.map(()=>0);let flag=null;
+ const v=f=>f.it.perish?0:f.it.cost*.97,wp=f=>f.it.perish?r.waste*f.it.cost:0;
+ if(r.service>0){const z=invN(r.service);F.forEach((f,i)=>q[i]=Math.max(0,Math.ceil(f.mu+z*f.sd)));
+  const sp=F.reduce((s,f,i)=>s+f.it.cost*q[i],0),sl=F.reduce((s,f,i)=>s+f.it.space*q[i],0),k=Math.min(1,r.budget/sp,r.space/sl);
+  if(k<1){F.forEach((f,i)=>q[i]=Math.floor(q[i]*k));flag='Your minimum stock rule needs more than your '+(r.budget/sp<r.space/sl?'budget':'storage space')+' allows, so every item was cut back by the same share.'}}
+ let B=r.budget-F.reduce((s,f,i)=>s+f.it.cost*q[i],0),S=r.space-F.reduce((s,f,i)=>s+f.it.space*q[i],0);
+ const mg=(f,x)=>{const sx=1-Phi((x+.5-f.mu)/f.sd);return(f.it.price+r.goodwill)*sx-f.it.cost+(v(f)-wp(f))*(1-sx)};
+ for(let g=0;g<30000;g++){let best=-1,bs=0;
+  for(let i=0;i<F.length;i++){const f=F[i];if(f.it.cost>B||f.it.space>S)continue;const m=mg(f,q[i]);if(m<=0)continue;const sc=m/(f.it.cost/r.budget+f.it.space/r.space);if(sc>bs){bs=sc;best=i}}
+  if(best<0)break;q[best]++;B-=F[best].it.cost;S-=F[best].it.space}
+ const want=F.some((f,i)=>mg(f,q[i])>0);const by=want?(F.some((f,i)=>mg(f,q[i])>0&&f.it.cost>B)&&B<Math.max(...F.map(f=>f.it.cost))?'budget':'space'):null;
+ return{q,flag,by}}
+
+let DRAWS=[];
+function makeDraws(){seed=99;DRAWS=[];for(let n=0;n<2000;n++)DRAWS.push(F.map(f=>Math.max(0,Math.round(f.mu+f.sd*gauss()))))}
+function sim(q){const pr=[];let dem=0,sold=0,lost=0,wv=0,wu=0;
+ for(const D of DRAWS){let p=0;F.forEach((f,i)=>{const s=Math.min(D[i],q[i]),left=q[i]-s;p+=f.it.price*s-f.it.cost*q[i]+(f.it.perish?0:f.it.cost*.97*left);dem+=D[i];sold+=s;lost+=D[i]-s;if(f.it.perish){wu+=left;wv+=left*f.it.cost}});pr.push(p)}
+ pr.sort((a,b)=>a-b);const N=DRAWS.length;
+ return{mean:pr.reduce((a,b)=>a+b,0)/N,p10:pr[Math.floor(N*.1)],p90:pr[Math.floor(N*.9)],fill:sold/dem,lost:lost/N,wv:wv/N,wu:wu/N,spend:F.reduce((s,f,i)=>s+f.it.cost*q[i],0),space:F.reduce((s,f,i)=>s+f.it.space*q[i],0)}}
+
+function defaults(){const u=solve({budget:1e9,space:1e9,goodwill:5,waste:1,service:0}),sp=u.q.reduce((s,x,i)=>s+x*F[i].it.cost,0),sl=u.q.reduce((s,x,i)=>s+x*F[i].it.space,0);
+ const R=(x,s)=>Math.round(x/s)*s;
+ $('#rBudget').min=R(sp*.4,500);$('#rBudget').max=R(sp*1.4,500);$('#rBudget').step=500;
+ $('#rSpace').min=R(sl*.4,50);$('#rSpace').max=R(sl*1.5,50);$('#rSpace').step=50;
+ return{budget:R(sp*.88,500),space:R(sl*1.15,50),goodwill:5,waste:1,service:0}}
+
+function pipeline(reset){C=clean(RAW);F=forecast();makeDraws();if(!rules||reset)rules=defaults();else{const d=defaults();rules.budget=Math.min(Math.max(rules.budget,+$('#rBudget').min),+$('#rBudget').max);rules.space=Math.min(Math.max(rules.space,+$('#rSpace').min),+$('#rSpace').max);void d}
+ syncControls();run()}
+
+function run(){
+ const rec=solve(rules),unc=solve({...rules,budget:1e9,space:1e9}),
+  lean=solve({...rules,waste:Math.max(2.5,rules.waste),goodwill:0,service:0}),
+  full=solve({...rules,service:Math.max(.95,rules.service),goodwill:Math.max(15,rules.goodwill)}),
+  base={q:F.map(f=>Math.round(f.last))};
+ {const sp=F.reduce((s,f,i)=>s+f.it.cost*base.q[i],0),sl=F.reduce((s,f,i)=>s+f.it.space*base.q[i],0),k=Math.min(1,rules.budget/sp,rules.space/sl);if(k<1)base.q=base.q.map(x=>Math.floor(x*k))}
+ P={rec:{n:'Recommended',d:'Best balance: the most profit your money allows',...rec},lean:{n:'Less waste',d:'Orders fewer perishables; sells out a bit more often',...lean},full:{n:'Never run out',d:'Stocks high so items rarely sell out; more food may be wasted',...full},base:{n:'Copy last week',d:'The usual habit: order what sold last week',...base}};
+ for(const k in P)P[k].m=sim(P[k].q);
+ renderHead();renderRows(rec,unc);renderOpts();renderPO();renderHist();renderAcc();renderPipe();renderFlags(rec);
+ const now=rec.q.join(',');if(prevRec&&prevRec.reason){addLog(prevRec.reason,prevRec.q,rec.q)}prevRec={key:now,q:rec.q.slice(),reason:null}}
+
+function renderHead(){const r=P.rec.m,b=P.base.m,lastD=C.dates[C.dates.length-1],units=P.rec.q.reduce((a,c)=>a+c,0),dp=r.mean-b.mean;
+ $('#weekline').textContent=`For ${short(add(lastD,1))} to ${short(add(lastD,7))}, based on ${C.dates.length} days of sales`;
+ $('#headline').textContent=`Order ${num(units)} items for ${peso(r.spend)} next week`;
+ const lim=P.rec.flag||(P.rec.by?`Your ${P.rec.by==='space'?'storage space':'budget'} is what's holding the order back. With more, you could earn more.`:'');
+ $('#summary').innerHTML=`You'll likely make about <b>${peso(r.mean)} profit</b>, have stock for <b>${pct(r.fill)} of customers</b>, and throw away only <b>${peso(r.wv)}</b> of food. That's <b>${peso(Math.abs(dp))} ${dp>=0?'more':'less'} profit</b> than just copying last week's sales.`+(lim?`<br><span class="lim">${esc(lim)}</span>`:'');
+ $('#kpis').innerHTML=[[peso(r.mean),'likely profit'],[pct(r.fill),'of customers find what they want'],[peso(r.wv),`food thrown away (copying last week: ${peso(b.wv)})`],[pct(r.spend/rules.budget),`of your ${peso(rules.budget)} used`],[pct(r.space/rules.space),`of ${num(rules.space)} storage slots used`]].map(([a,t])=>`<div><b class="n">${a}</b><small>${t}</small></div>`).join('');
+ $('#sampleNote').style.display=isSample?'':'none';if(firstHead){$('#start').open=isSample;firstHead=false}}
+let firstHead=true;
+
+function renderRows(rec,unc){
+ $('#rows').innerHTML=F.map((f,i)=>{const q=rec.q[i],lo=Math.max(0,f.mu-1.2816*f.sd),hi=f.mu+1.2816*f.sd,mn=Math.max(0,Math.min(lo,q,f.last)*.85),mx=Math.max(hi,q,f.last)*1.15+1,x=v=>((v-mn)/(mx-mn)*100).toFixed(2)+'%';
+  const cov=Phi((q+.5-f.mu)/f.sd),cut=unc.q[i]-q;let why;
+  if(cut>0&&!rules.service)why=`You'd ideally order ${num(unc.q[i])}, but the ${P.rec.by==='space'?'storage space only fits':'budget only stretches to'} ${num(q)}. Money goes first to the items that earn the most.`;
+  else if(f.it.perish)why=`Spoils quickly, so ordered carefully: enough in about ${pct(cov)} of weeks. Each leftover wastes ${peso(f.it.cost)}.`;
+  else why=`Keeps well, so a little extra is safe: enough in about ${pct(cov)} of weeks. A missed sale costs ${peso(f.it.price-f.it.cost+rules.goodwill)}.`;
+  return`<div class="row"><div class="nm"><b>${esc(f.it.name)}</b><small class="n">will probably sell about ${num(f.mu)}</small></div>
+  <div class="scale" aria-hidden="true"><span class="tk l">${num(mn)}</span><span class="tk r">${num(mx)}</span><div class="bd" style="left:${x(lo)};width:${((hi-lo)/(mx-mn)*100).toFixed(2)}%"></div><div class="mu" style="left:${x(f.mu)}"></div><div class="ls" style="left:${x(f.last)}"></div><div class="pt" style="left:${x(q)}"></div></div>
+  <div class="ord"><b class="n">${num(q)}</b><small class="n">${peso(q*f.it.cost)}</small></div><p class="why">${esc(why)}</p></div>`}).join('')}
+
+function renderOpts(){const all=Object.values(P).map(p=>p.m),lo=Math.min(...all.map(m=>m.p10),0),hi=Math.max(...all.map(m=>m.p90)),x=v=>((v-lo)/(hi-lo)*100).toFixed(1);
+ $('#optRows').innerHTML=Object.entries(P).map(([k,p])=>{const m=p.m,over=m.spend>rules.budget;
+  return`<tr class="${k===plan?'sel':''}"><td><label class="radio"><input type="radio" name="plan" value="${k}" ${k===plan?'checked':''}><span><b>${p.n}</b><br><small>${p.d}</small></span></label></td>
+  <td class="r n">${peso(m.spend)}${over?'<br><small class="dn">over your money</small>':''}</td><td class="r n"><b>${peso(m.mean)}</b></td>
+  <td><div class="pbar" title="${peso(m.p10)} to ${peso(m.p90)}"><span style="left:${x(m.p10)}%;width:${(x(m.p90)-x(m.p10)).toFixed(1)}%"></span><i style="left:${x(m.mean)}%"></i></div><small class="n">${peso(m.p10)} – ${peso(m.p90)}</small></td>
+  <td class="r n">${pct(m.fill)}</td><td class="r n">${num(m.lost)}</td><td class="r n">${peso(m.wv)}</td></tr>`}).join('')}
+
+function renderPO(){const p=P[plan];let tot=0;
+ $('#poRows').innerHTML=F.map((f,i)=>{const q=p.q[i];tot+=q*f.it.cost;return`<tr><td>${esc(f.it.name)}</td><td class="r n">${num(q)}</td><td class="r n">${peso(f.it.cost)}</td><td class="r n">${peso(q*f.it.cost)}</td></tr>`}).join('')+`<tr><td><b>Total</b></td><td class="r n"><b>${num(p.q.reduce((a,b)=>a+b,0))}</b></td><td></td><td class="r n"><b>${peso(tot)}</b></td></tr>`;
+ $('#poNote').textContent=`Option: ${p.n}. For delivery on ${short(add(C.dates[C.dates.length-1],1))}. Likely profit ${peso(p.m.mean)}; stock for ${pct(p.m.fill)} of customers.`}
+
+function renderFlags(rec){const f=[];if(rec.flag)f.push(rec.flag);else if(rec.by)f.push(`Your ${rec.by==='space'?'storage space':'budget'} is what's holding the order back. With more, you could earn more.`);
+ $('#flags').innerHTML=f.map(t=>`<p class="flag">${esc(t)}</p>`).join('')}
+
+function renderAcc(){let sa=0,se=0;const rows=F.filter(f=>f.bt).map(f=>{const e=(f.bt.f-f.bt.a)/Math.max(1,f.bt.a);sa+=f.bt.a;se+=Math.abs(f.bt.f-f.bt.a);return`<tr><td>${esc(f.it.name)}</td><td class="r n">${num(f.bt.f)}</td><td class="r n">${num(f.bt.a)}</td><td class="r n">${e>=0?'+':''}${Math.round(e*100)}%</td></tr>`});
+ $('#accRows').innerHTML=rows.join('')||'<tr><td colspan="4">Needs at least 5 weeks of sales.</td></tr>';
+ $('#accH').textContent=sa?`How accurate is the forecast? Off by about ${Math.round(se/sa*100)}% last week`:'How accurate is the forecast?'}
+
+function renderPipe(){const tot=F.reduce((s,f)=>s+f.mu,0),avg=C.dates.length?ITEMS.reduce((s,it)=>s+C.series[it.id].reduce((a,b)=>a+b,0),0)/C.dates.length:0;
+ $('#pipe').innerHTML=[['1 · Collected',`${num(C.records)} sales records over ${C.dates.length} days`],['2 · Cleaned',`fixed ${C.missing} missing and ${C.outl} wrong entries`],['3 · Described',`${num(avg)} items sold a day on average`],['4 · Predicted',`${num(tot)} items will sell next week`],['5 · Prescribed',`${num(P.rec.q.reduce((a,b)=>a+b,0))} items to order`],['6 · Acted',`purchase order ready: ${P[plan].n}`]].map(([a,b])=>`<div><b>${a}</b><span>${b}</span></div>`).join('')}
+
+function renderHist(){const s=$('#hist'),W=s.clientWidth,H=s.clientHeight;if(!W||!C)return;const sel=$('#histItem').value||'all';
+ const pick=sel==='all'?F:F.filter(f=>f.it.id===sel);const start=Math.max(0,C.dates.length-56);
+ const full=C.dates.map((_,t)=>pick.reduce((a,f)=>a+C.series[f.it.id][t],0)),y=full.slice(start),n0=y.length;
+ const fc=[0,1,2,3,4,5,6].map(h=>pick.reduce((a,f)=>a+f.daily[h],0)),dsd=Math.sqrt(pick.reduce((a,f)=>a+f.sd*f.sd,0))/Math.sqrt(7)*1.2816;
+ const ma=y.map((_,i)=>{const t=i+start;return t<6?null:full.slice(t-6,t+1).reduce((a,b)=>a+b,0)/7});
+ const m={l:44,r:12,t:14,b:26},n=n0+7,X=i=>m.l+(W-m.l-m.r)*i/(n-1),top=Math.max(...y,...fc.map(v=>v+dsd))*1.08||1;
+ const st=[1,2,5,10,20,50,100,200,500,1000].find(v=>top/v<=5)||1000,Y=v=>H-m.b-(H-m.t-m.b)*v/top;
+ let g='';for(let v=0;v<=top;v+=st)g+=`<line x1="${m.l}" x2="${W-m.r}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--line)"/><text x="${m.l-6}" y="${Y(v)+4}" text-anchor="end">${num(v)}</text>`;
+ const every=W<520?14:7;for(let i=0;i<n;i+=every){const d=add(C.dates[start],i);g+=`<text x="${X(i)}" y="${H-6}" text-anchor="middle">${short(d)}</text>`}
+ const line=(arr,o)=>arr.map((v,i)=>v==null?'':`${X(i+o)},${Y(v)}`).filter(Boolean).join(' ');
+ const band=fc.map((v,h)=>`${X(n0+h)},${Y(v+dsd)}`).join(' ')+' '+fc.map((v,h)=>`${X(n0+h)},${Y(Math.max(0,v-dsd))}`).reverse().join(' ');
+ s.innerHTML=g+`<line x1="${X(n0-.5)}" x2="${X(n0-.5)}" y1="${m.t}" y2="${H-m.b}" stroke="var(--mute)" stroke-dasharray="3 3"/>
+ <polyline points="${line(y,0)}" fill="none" stroke="var(--band)" stroke-width="1.5"/><polyline points="${line(ma,0)}" fill="none" stroke="var(--ink)" stroke-width="2.5"/>
+ <polygon points="${band}" fill="var(--acc)" opacity=".18"/><polyline points="${X(n0-1)},${Y(y[n0-1])} ${line(fc,n0)}" fill="none" stroke="var(--acc)" stroke-width="2.5"/>
+ <text x="${Math.min(X(n0)+4,W-80)}" y="${m.t+12}" style="fill:var(--acc)">next week</text>`;
+ $('#histH').textContent=`${sel==='all'?'All products':pick[0].it.name}: about ${num(fc.reduce((a,b)=>a+b,0))} will sell next week`}
+
+function addLog(reason,a,b){const ch=F.map((f,i)=>b[i]!==a[i]?`${f.it.name}: ${a[i]} → ${b[i]}`:null).filter(Boolean);
+ LOG.unshift({t:new Date().toLocaleString('en-PH',{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}),r:reason,c:ch.join('; ')||'No change'});LOG=LOG.slice(0,20);store.set('restock.log.v1',LOG);renderLog()}
+function renderLog(){$('#log').innerHTML=LOG.length?LOG.map(l=>`<li><b>${esc(l.t)}</b> · ${esc(l.r)}<br><small>${esc(l.c)}</small></li>`).join(''):'<li class="mute">Nothing yet. Add a day\'s sales in “Your data” to see the order update itself.</li>'}
+
+function syncControls(){$('#rBudget').value=rules.budget;$('#rSpace').value=rules.space;$('#rGood').value=rules.goodwill;$('#rWaste').value=rules.waste;$('#rServ').value=String(rules.service);showVals()}
+function showVals(){$('#vBudget').textContent=peso(rules.budget);$('#vSpace').textContent=num(rules.space)+' slots';$('#vGood').textContent=peso(rules.goodwill)+' a miss';$('#vWaste').textContent=rules.waste+'×'}
+function renderItems(){$('#itemRows').innerHTML=ITEMS.map((it,i)=>`<tr><td>${esc(it.id)}</td><td>${esc(it.name)}</td><td class="r"><input type="number" min="0" step="0.5" data-i="${i}" data-k="price" value="${it.price}" aria-label="${esc(it.name)} price"></td><td class="r"><input type="number" min="0" step="0.5" data-i="${i}" data-k="cost" value="${it.cost}" aria-label="${esc(it.name)} cost"></td><td class="r"><input type="number" min="1" step="1" data-i="${i}" data-k="space" value="${it.space}" aria-label="${esc(it.name)} slots"></td><td><input type="checkbox" data-i="${i}" data-k="perish" ${it.perish?'checked':''} aria-label="${esc(it.name)} perishable"></td></tr>`).join('');
+ $('#logInputs').innerHTML=ITEMS.map(it=>`<label>${esc(it.name)}<input type="number" min="0" step="1" id="log-${esc(it.id)}" inputmode="numeric"></label>`).join('');
+ $('#histItem').innerHTML='<option value="all">All products</option>'+ITEMS.map(it=>`<option value="${esc(it.id)}">${esc(it.name)}</option>`).join('')}
+
+const save=()=>{store.set('restock.data.v1',isSample?null:RAW);store.set('restock.items.v1',ITEMS)};
+const ruleIn=(id,k,f)=>$(id).addEventListener('input',e=>{rules[k]=f(e.target.value);showVals();run()});
+ruleIn('#rBudget','budget',Number);ruleIn('#rSpace','space',Number);ruleIn('#rGood','goodwill',Number);ruleIn('#rWaste','waste',Number);
+$('#rServ').addEventListener('change',e=>{rules.service=+e.target.value;run()});
+$('#resetRules').addEventListener('click',()=>{rules=defaults();syncControls();run()});
+$('#optRows').addEventListener('change',e=>{if(e.target.name==='plan'){plan=e.target.value;renderOpts();renderPO();renderPipe()}});
+$('#histItem').addEventListener('change',renderHist);
+$('#itemRows').addEventListener('change',e=>{const t=e.target,i=+t.dataset.i,k=t.dataset.k;if(isNaN(i))return;ITEMS[i][k]=k==='perish'?t.checked:Math.max(0,+t.value||0);if(k==='space')ITEMS[i].space=Math.max(1,ITEMS[i].space);store.set('restock.items.v1',ITEMS);prevRec&&(prevRec.reason=`${ITEMS[i].name} details changed`);run()});
+$('#logDate').value=ymd(new Date());
+$('#logForm').addEventListener('submit',e=>{e.preventDefault();const d=$('#logDate').value;if(!d)return;const vals=ITEMS.map(it=>$('#log-'+it.id).value);
+ if(vals.every(v=>v===''))return $('#logMsg').textContent='Type the number sold for at least one product.';
+ if(isSample){isSample=false}RAW=RAW.filter(r=>!(r.date===d&&vals[ITEMS.findIndex(it=>it.id===r.item)]!==''));
+ ITEMS.forEach((it,i)=>{if(vals[i]!=='')RAW.push({date:d,item:it.id,units:Math.max(0,Math.round(+vals[i]))})});save();
+ prevRec&&(prevRec.reason=`Sales for ${short(pd(d))} added`);pipeline(false);$('#logMsg').textContent=`Saved ${short(pd(d))}. The forecast and the order have been updated.`;ITEMS.forEach(it=>$('#log-'+it.id).value='')});
+$('#csvFile').addEventListener('change',e=>{const file=e.target.files[0];if(!file)return;file.text().then(txt=>{
+ const lines=txt.split(/\r?\n/).map(l=>l.trim()).filter(Boolean),out=[],bad=[];const look=s=>{s=s.toLowerCase();const it=ITEMS.find(i=>i.id.toLowerCase()===s||i.name.toLowerCase()===s);return it&&it.id};
+ lines.forEach((l,n)=>{const c=l.split(',').map(x=>x.replace(/^"|"$/g,'').trim());if(n===0&&/date/i.test(c[0]))return;const id=look(c[1]||''),u=c[2]===''?null:Number(c[2]);
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(c[0]||'')||!id||(u!=null&&!isFinite(u)))bad.push(n+1);else out.push({date:c[0],item:id,units:u})});
+ if(out.length<ITEMS.length*14){$('#csvMsg').textContent=`Only ${out.length} usable rows; need at least two weeks for every item. ${bad.length?`Rows skipped: ${bad.slice(0,8).join(', ')}${bad.length>8?'…':''}.`:''}`;return}
+ RAW=out;isSample=false;save();prevRec&&(prevRec.reason=`File ${file.name} loaded`);pipeline(true);$('#csvMsg').textContent=`Loaded ${out.length} rows from ${file.name}.${bad.length?` ${bad.length} rows skipped.`:''}`}).catch(()=>$('#csvMsg').textContent='Could not read that file.');e.target.value=''});
+$('#resetData').addEventListener('click',()=>{RAW=sampleData();isSample=true;ITEMS=DEF_ITEMS.map(i=>({...i}));save();renderItems();prevRec=null;pipeline(true);$('#csvMsg').textContent='Sample data restored.'});
+const copy=(txt,msg)=>{const box=$('#copyBox');const show=()=>{box.style.display='block';box.value=txt;box.select();$('#copyMsg').textContent='Select the text below and copy it.'};
+ try{navigator.clipboard.writeText(txt).then(()=>{$('#copyMsg').textContent=msg},show)}catch(e){show()}};
+$('#copyPO').addEventListener('click',()=>{const p=P[plan];copy('item_code,item,quantity,unit_cost,line_total\n'+F.map((f,i)=>`${f.it.id},"${f.it.name}",${p.q[i]},${f.it.cost},${p.q[i]*f.it.cost}`).join('\n'),'Order copied.')});
+$('#copyData').addEventListener('click',()=>{copy('date,item,units\n'+RAW.map(r=>`${r.date},${r.item},${r.units??''}`).join('\n'),'Data copied. Paste it into a spreadsheet or .csv file.');$('#csvMsg').textContent='Data copied to the clipboard.'});
+const ro=new ResizeObserver(()=>renderHist());ro.observe($('#hist'));
+$('#jsWarn')?.remove();renderItems();renderLog();pipeline(true);
+}
