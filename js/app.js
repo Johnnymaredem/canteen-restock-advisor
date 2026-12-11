@@ -99,7 +99,7 @@ function defaults(){const u=solve({budget:1e9,space:1e9,goodwill:5,waste:1,servi
  return{budget:R(sp*.88,500),space:R(sl*1.15,50),goodwill:5,waste:1,service:0}}
 
 function pipeline(reset){C=clean(RAW);F=forecast();makeDraws();if(!rules||reset)rules=defaults();else{const d=defaults();rules.budget=Math.min(Math.max(rules.budget,+$('#rBudget').min),+$('#rBudget').max);rules.space=Math.min(Math.max(rules.space,+$('#rSpace').min),+$('#rSpace').max);void d}
- syncControls();run()}
+ syncControls();run();renderRecords()}
 
 function run(){
  const rec=solve(rules),unc=solve({...rules,budget:1e9,space:1e9}),
@@ -109,7 +109,7 @@ function run(){
  {const sp=F.reduce((s,f,i)=>s+f.it.cost*base.q[i],0),sl=F.reduce((s,f,i)=>s+f.it.space*base.q[i],0),k=Math.min(1,rules.budget/sp,rules.space/sl);if(k<1)base.q=base.q.map(x=>Math.floor(x*k))}
  P={rec:{n:'Recommended',d:'Best balance: the most profit your money allows',...rec},lean:{n:'Less waste',d:'Orders fewer perishables; sells out a bit more often',...lean},full:{n:'Never run out',d:'Stocks high so items rarely sell out; more food may be wasted',...full},base:{n:'Copy last week',d:'The usual habit: order what sold last week',...base}};
  for(const k in P)P[k].m=sim(P[k].q);
- renderHead();renderRows(rec,unc);renderOpts();renderPO();renderHist();renderAcc();renderPipe();renderFlags(rec);
+ renderHead();renderRows(rec,unc);renderOpts();renderPO();renderHist();renderAcc();renderPipe();renderFlags(rec);renderReport();
  const now=rec.q.join(',');if(prevRec&&prevRec.reason){addLog(prevRec.reason,prevRec.q,rec.q)}prevRec={key:now,q:rec.q.slice(),reason:null}}
 
 function renderHead(){const r=P.rec.m,b=P.base.m,lastD=C.dates[C.dates.length-1],units=P.rec.q.reduce((a,c)=>a+c,0),dp=r.mean-b.mean;
@@ -199,11 +199,87 @@ $('#csvFile').addEventListener('change',e=>{const file=e.target.files[0];if(!fil
   if(!/^\d{4}-\d{2}-\d{2}$/.test(c[0]||'')||!id||(u!=null&&!isFinite(u)))bad.push(n+1);else out.push({date:c[0],item:id,units:u})});
  if(out.length<ITEMS.length*14){$('#csvMsg').textContent=`Only ${out.length} usable rows; need at least two weeks for every item. ${bad.length?`Rows skipped: ${bad.slice(0,8).join(', ')}${bad.length>8?'…':''}.`:''}`;return}
  RAW=out;isSample=false;save();prevRec&&(prevRec.reason=`File ${file.name} loaded`);pipeline(true);$('#csvMsg').textContent=`Loaded ${out.length} rows from ${file.name}.${bad.length?` ${bad.length} rows skipped.`:''}`}).catch(()=>$('#csvMsg').textContent='Could not read that file.');e.target.value=''});
-$('#resetData').addEventListener('click',()=>{RAW=sampleData();isSample=true;ITEMS=DEF_ITEMS.map(i=>({...i}));save();renderItems();prevRec=null;pipeline(true);$('#csvMsg').textContent='Sample data restored.'});
+$('#resetData').addEventListener('click',()=>{if(!isMgr())return;RAW=sampleData();isSample=true;ITEMS=DEF_ITEMS.map(i=>({...i}));save();renderItems();fillRecItem();applyRole();prevRec=null;pipeline(true);$('#csvMsg').textContent='Sample data restored.'});
 const copy=(txt,msg)=>{const box=$('#copyBox');const show=()=>{box.style.display='block';box.value=txt;box.select();$('#copyMsg').textContent='Select the text below and copy it.'};
  try{navigator.clipboard.writeText(txt).then(()=>{$('#copyMsg').textContent=msg},show)}catch(e){show()}};
 $('#copyPO').addEventListener('click',()=>{const p=P[plan];copy('item_code,item,quantity,unit_cost,line_total\n'+F.map((f,i)=>`${f.it.id},"${f.it.name}",${p.q[i]},${f.it.cost},${p.q[i]*f.it.cost}`).join('\n'),'Order copied.')});
 $('#copyData').addEventListener('click',()=>{copy('date,item,units\n'+RAW.map(r=>`${r.date},${r.item},${r.units??''}`).join('\n'),'Data copied. Paste it into a spreadsheet or .csv file.');$('#csvMsg').textContent='Data copied to the clipboard.'});
 const ro=new ResizeObserver(()=>renderHist());ro.observe($('#hist'));
-$('#jsWarn')?.remove();renderItems();renderLog();pipeline(true);
+
+// ---------------- Login and user management (demo: accounts kept in this browser)
+const hash=(u,p)=>{let h=2166136261;for(const ch of u.toLowerCase()+':'+p){h^=ch.charCodeAt(0);h=Math.imul(h,16777619)>>>0}return h.toString(16)};
+const sess={get(){try{return sessionStorage.getItem('restock.session')}catch(e){return window._rsess||null}},set(v){try{v?sessionStorage.setItem('restock.session',v):sessionStorage.removeItem('restock.session')}catch(e){}window._rsess=v}};
+let USERS=store.get('restock.users.v1')||[{u:'manager',h:hash('manager','manager123'),r:'Manager'},{u:'staff',h:hash('staff','staff123'),r:'Staff'}];
+let ME=null;const isMgr=()=>!!ME&&ME.r==='Manager';
+function signIn(u){ME=USERS.find(x=>x.u===u)||null;document.body.classList.toggle('locked',!ME);$('#login').hidden=!!ME;if(!ME)return;
+ $('#who').textContent=`${ME.u} · ${ME.r}`;applyRole();renderUsers();renderReport();requestAnimationFrame(renderHist)}
+function applyRole(){const m=isMgr();document.querySelectorAll('[data-mgr]').forEach(e=>e.disabled=!m);document.querySelectorAll('.mgr-only').forEach(e=>e.hidden=!m);document.querySelectorAll('.mgr-note').forEach(e=>e.hidden=m);document.querySelectorAll('#itemRows input').forEach(e=>e.disabled=!m);renderRecords()}
+function renderUsers(){$('#userRows').innerHTML=USERS.map((x,i)=>`<tr><td>${esc(x.u)}</td><td>${esc(x.r)}</td><td class="r">${ME&&x.u===ME.u?'<small class="mute">signed in</small>':`<button class="ghost sm" data-deluser="${i}">Remove</button>`}</td></tr>`).join('')}
+$('#loginForm').addEventListener('submit',e=>{e.preventDefault();const u=$('#lu').value.trim().toLowerCase(),p=$('#lp').value,x=USERS.find(y=>y.u===u);
+ if(!x||x.h!==hash(u,p)){$('#lmsg').textContent='Wrong username or password.';return}
+ sess.set(u);$('#lp').value='';$('#lmsg').textContent='';signIn(u);scrollTo(0,0)});
+$('#signOut').addEventListener('click',()=>{sess.set(null);ME=null;document.body.classList.add('locked');$('#login').hidden=false;$('#lu').value='';$('#lu').focus()});
+$('#userRows').addEventListener('click',e=>{const i=e.target.dataset.deluser;if(i==null||!isMgr())return;const x=USERS[+i];
+ if(x.r==='Manager'&&USERS.filter(y=>y.r==='Manager').length<2){$('#umsg').textContent='Keep at least one Manager.';return}
+ USERS.splice(+i,1);store.set('restock.users.v1',USERS);renderUsers();$('#umsg').textContent=`Removed ${x.u}.`});
+$('#userForm').addEventListener('submit',e=>{e.preventDefault();if(!isMgr())return;const u=$('#nu').value.trim().toLowerCase(),p=$('#np').value,r=$('#nr').value,msg=t=>$('#umsg').textContent=t;
+ if(!/^[a-z0-9_.-]{3,20}$/.test(u))return msg('Username: 3 to 20 letters, numbers, dots, dashes or underscores.');
+ if(p.length<6)return msg('Password: at least 6 characters.');
+ if(USERS.some(x=>x.u===u))return msg('That username already exists.');
+ USERS.push({u,h:hash(u,p),r});store.set('restock.users.v1',USERS);renderUsers();e.target.reset();msg(`Added ${u} as ${r}.`)});
+
+// ---------------- Sales records: view, filter, edit, delete
+let recPage=0,lastDel=null;const PER=15;
+const nameOf=id=>(ITEMS.find(x=>x.id===id)||{name:id}).name;
+function fillRecItem(){$('#recItem').innerHTML='<option value="">All products</option>'+ITEMS.map(it=>`<option value="${esc(it.id)}">${esc(it.name)}</option>`).join('')}
+function recList(){const f=$('#recItem').value,d=$('#recDate').value,ord=id=>ITEMS.findIndex(x=>x.id===id);
+ return RAW.map((_,i)=>i).filter(i=>(!f||RAW[i].item===f)&&(!d||RAW[i].date===d)).sort((a,b)=>RAW[b].date.localeCompare(RAW[a].date)||ord(RAW[a].item)-ord(RAW[b].item))}
+function renderRecords(){const L=recList(),pages=Math.max(1,Math.ceil(L.length/PER));recPage=Math.max(0,Math.min(recPage,pages-1));const m=isMgr();
+ $('#recRows').innerHTML=L.slice(recPage*PER,recPage*PER+PER).map(i=>{const r=RAW[i];return`<tr><td class="n">${esc(r.date)}</td><td>${esc(nameOf(r.item))}</td><td class="r"><input type="number" min="0" step="1" value="${r.units==null?'':esc(r.units)}" placeholder="missing" data-rec="${i}" aria-label="Units sold"></td><td class="r"><button class="ghost sm" data-delrec="${i}" ${m?'':'disabled'}>Delete</button></td></tr>`}).join('')||'<tr><td colspan="4">No records match.</td></tr>';
+ $('#recInfo').textContent=L.length?`Showing ${recPage*PER+1}–${Math.min(L.length,recPage*PER+PER)} of ${num(L.length)} records`:'0 records';
+ $('#recPrev').disabled=recPage===0;$('#recNext').disabled=recPage>=pages-1}
+const dataChanged=reason=>{isSample=false;save();prevRec&&(prevRec.reason=reason);pipeline(false)};
+$('#recRows').addEventListener('change',e=>{const i=e.target.dataset.rec;if(i==null)return;const r=RAW[+i],v=e.target.value;
+ r.units=v===''?null:Math.max(0,Math.round(+v));dataChanged(`Record ${r.date}, ${nameOf(r.item)} changed`);$('#recMsg').textContent=`Saved: ${nameOf(r.item)} on ${r.date} is now ${r.units??'missing'}.`});
+$('#recRows').addEventListener('click',e=>{const i=e.target.dataset.delrec;if(i==null||!isMgr())return;const r=RAW.splice(+i,1)[0];lastDel={r,i:+i};
+ dataChanged(`Record ${r.date}, ${nameOf(r.item)} deleted`);$('#recMsg').innerHTML=`Deleted ${esc(nameOf(r.item))} on ${esc(r.date)}. <button class="ghost sm" id="undoDel">Undo</button>`});
+$('#recMsg').addEventListener('click',e=>{if(e.target.id!=='undoDel'||!lastDel)return;RAW.splice(lastDel.i,0,lastDel.r);const r=lastDel.r;lastDel=null;dataChanged(`Record ${r.date}, ${nameOf(r.item)} restored`);$('#recMsg').textContent='Restored.'});
+$('#recItem').addEventListener('change',()=>{recPage=0;renderRecords()});$('#recDate').addEventListener('change',()=>{recPage=0;renderRecords()});
+$('#recClear').addEventListener('click',()=>{$('#recItem').value='';$('#recDate').value='';recPage=0;renderRecords()});
+$('#recPrev').addEventListener('click',()=>{recPage--;renderRecords()});$('#recNext').addEventListener('click',()=>{recPage++;renderRecords()});
+
+// ---------------- Reports
+const DAYS=['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'];
+function reportData(){const r=P.rec.m,b=P.base.m,lastD=C.dates[C.dates.length-1],units=P.rec.q.reduce((a,c)=>a+c,0);
+ const gm=F.map((f,i)=>({f,q:P.rec.q[i],g:(f.it.price-f.it.cost)*Math.min(P.rec.q[i],f.mu)})).sort((a,c)=>c.g-a.g),gt=gm.reduce((a,x)=>a+x.g,0);
+ let sa=0,se=0;F.forEach(f=>{if(f.bt){sa+=f.bt.a;se+=Math.abs(f.bt.f-f.bt.a)}});
+ const dow=Array(7).fill(0),dc=Array(7).fill(0);C.dates.forEach((d,t)=>{dow[d.getDay()]+=ITEMS.reduce((a,it)=>a+C.series[it.id][t],0);dc[d.getDay()]++});
+ const avg=dow.map((v,k)=>dc[k]?v/dc[k]:0),seen=avg.filter((v,k)=>dc[k]),busy=avg.indexOf(Math.max(...seen)),quiet=avg.indexOf(Math.min(...seen));
+ const per=F.map((f,i)=>({f,i})).filter(x=>x.f.it.perish),pc=per.length?per.reduce((a,x)=>a+Phi((P.rec.q[x.i]+.5-x.f.mu)/x.f.sd),0)/per.length:0;
+ const dp=r.mean-b.mean,lim=P.rec.flag||(P.rec.by?`The ${P.rec.by==='space'?'storage space':'budget'} is the binding limit: raising it would add profit.`:'');
+ const find=[`Order ${num(units)} items for ${peso(r.spend)}. Likely profit is ${peso(r.mean)}, ${peso(Math.abs(dp))} ${dp>=0?'more':'less'} than copying last week's sales.`];
+ if(lim)find.push(lim);
+ find.push(`${gm.slice(0,3).map(x=>x.f.it.name).join(', ')} bring ${gt?Math.round(gm.slice(0,3).reduce((a,x)=>a+x.g,0)/gt*100):0}% of the expected gross margin.`);
+ if(per.length)find.push(`Perishables (${per.map(x=>x.f.it.name).join(', ')}) are ordered ${pc<.5?'a little below':'around'} their forecast (enough in about ${pct(pc)} of weeks), because unsold units are thrown away${P.rec.by?' and money is limited':''}. This keeps food thrown away near ${peso(r.wv)}, compared with ${peso(b.wv)} when copying last week.`);
+ if(sa)find.push(`Forecast check: predicting last week, the model was off by about ${Math.round(se/sa*100)}% overall.`);
+ find.push(`Busiest day is ${DAYS[busy]} (about ${num(avg[busy])} items); quietest is ${DAYS[quiet]} (about ${num(avg[quiet])}).`);
+ find.push(`Data quality: ${C.missing} missing and ${C.outl} wrong entries were fixed before analysis.`);
+ return{r,b,lastD,units,find}}
+function renderReport(){if(!P||!C||!ME)return;const d=reportData(),now=new Date();
+ const ord=F.map((f,i)=>{const q=P.rec.q[i];return`<tr><td>${esc(f.it.name)}</td><td class="r n">${num(f.mu)}</td><td class="r n">${num(Math.max(0,f.mu-1.2816*f.sd))}–${num(f.mu+1.2816*f.sd)}</td><td class="r n"><b>${num(q)}</b></td><td class="r n">${peso(q*f.it.cost)}</td><td class="r n">${pct(Phi((q+.5-f.mu)/f.sd))}</td></tr>`}).join('');
+ const opt=Object.values(P).map(p=>`<tr><td>${esc(p.n)}</td><td class="r n">${peso(p.m.spend)}</td><td class="r n">${peso(p.m.mean)}</td><td class="r n">${pct(p.m.fill)}</td><td class="r n">${num(p.m.lost)}</td><td class="r n">${peso(p.m.wv)}</td></tr>`).join('');
+ $('#report').innerHTML=`<div class="repmeta"><span>Period: ${short(add(d.lastD,1))} to ${short(add(d.lastD,7))}</span><span>Based on ${C.dates.length} days, ${num(C.records)} records</span><span>Prepared by ${esc(ME.u)} (${esc(ME.r)})</span><span>Generated ${esc(now.toLocaleString('en-PH',{month:'short',day:'numeric',year:'numeric',hour:'numeric',minute:'2-digit'}))}</span></div>
+ <h3>Key findings and recommendation</h3><ul>${d.find.map(t=>`<li>${esc(t)}</li>`).join('')}</ul>
+ <h3>Recommended order</h3><div class="scroll"><table class="stack"><thead><tr><th>Product</th><th class="r">Forecast</th><th class="r">Likely range</th><th class="r">Order</th><th class="r">Cost</th><th class="r">Enough in</th></tr></thead><tbody>${ord}<tr><td><b>Total</b></td><td></td><td></td><td class="r n"><b>${num(d.units)}</b></td><td class="r n"><b>${peso(d.r.spend)}</b></td><td></td></tr></tbody></table></div>
+ <h3>Options compared (2,000 simulated weeks)</h3><div class="scroll"><table class="stack"><thead><tr><th>Option</th><th class="r">Costs</th><th class="r">Likely profit</th><th class="r">Customers served</th><th class="r">Missed sales</th><th class="r">Food thrown away</th></tr></thead><tbody>${opt}</tbody></table></div>
+ <h3>Settings used</h3><p class="mute" style="margin:0">Money ${peso(rules.budget)} · storage ${num(rules.space)} slots · sold-out cost ${peso(rules.goodwill)} a miss · waste aversion ${rules.waste}× · minimum stock rule ${rules.service?pct(rules.service)+' of weeks':'none'}</p>`}
+$('#printRep').addEventListener('click',()=>{try{window.print()}catch(e){$('#repMsg').textContent='Printing is blocked here. Open the live site in Chrome, or use the Download button.'}});
+$('#dlRep').addEventListener('click',()=>{if(!P)return;const d=reportData(),q=s=>`"${String(s).replace(/"/g,'""')}"`;
+ const lines=['Canteen Restock Advisor - weekly restock report',`Period,${short(add(d.lastD,1))} to ${short(add(d.lastD,7))}`,'','Key findings',...d.find.map(q),'','Product,Forecast,Order,Unit cost,Cost',...F.map((f,i)=>[q(f.it.name),Math.round(f.mu),P.rec.q[i],f.it.cost,P.rec.q[i]*f.it.cost].join(',')),'','Option,Costs,Likely profit,Customers served,Missed sales,Food thrown away',...Object.values(P).map(p=>[q(p.n),Math.round(p.m.spend),Math.round(p.m.mean),Math.round(p.m.fill*100)+'%',Math.round(p.m.lost),Math.round(p.m.wv)].join(','))];
+ const txt=lines.join('\n');
+ try{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([txt],{type:'text/csv'}));a.download=`restock_report_${ymd(add(d.lastD,1))}.csv`;document.body.appendChild(a);a.click();a.remove();$('#repMsg').textContent='Report downloaded. If nothing appeared, open the live site in Chrome.'}
+ catch(e){copy(txt,'Report copied as CSV.')}});
+
+$('#jsWarn')?.remove();renderItems();fillRecItem();renderLog();pipeline(true);
+{const su=sess.get();if(su&&USERS.some(x=>x.u===su))signIn(su);else{document.body.classList.add('locked');$('#login').hidden=false}}
 }
