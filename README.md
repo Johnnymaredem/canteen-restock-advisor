@@ -20,12 +20,20 @@ No installation is needed.
 
 1. Download or clone this repository.
 2. Open `index.html` in any modern browser (Chrome, Edge, Firefox), on a computer or a phone.
-3. The app opens with 12 weeks of sample sales for 8 products.
+3. Sign in with a demo account:
+   - **manager** / **manager123**: full access (settings, products, users, import, delete)
+   - **staff** / **staff123**: view everything, add a day's sales, fix sales numbers
+4. The app opens with 12 weeks of sample sales for 8 products.
 
 The internet is used only to load the font; the app still works offline.
 
 **Live version:** if GitHub Pages is turned on (Settings → Pages → branch `main`), the app runs at
 `https://johnnymaredem.github.io/canteen-restock-advisor/`.
+
+## Target users
+
+- **Canteen managers** set the budget and rules, review the recommendation, approve the purchase order, and manage products and users.
+- **Canteen staff** record each day's sales and correct wrong entries.
 
 ## How to use
 
@@ -38,7 +46,9 @@ The app explains itself in plain words; the **"New here? Start with these 3 step
 - **Purchase order:** the chosen option, ready to copy as CSV.
 - **What changed when new data came in:** when you add sales, the system updates its forecast and order by itself and lists the changes.
 - **Past sales and forecast:** a chart, the forecast's accuracy, and which days are busiest.
-- **Your data:** add a day's sales, load a CSV file, or edit product prices, costs and sizes.
+- **Reports:** a weekly restock report with key findings, the recommended order and the options compared. Print it, save it as PDF, or download it as CSV.
+- **Your data:** add a day's sales, load a CSV file, view, filter, edit and delete sales records, and edit product prices, costs and sizes.
+- **Users (Manager only):** add or remove Manager and Staff accounts.
 - **How it works:** the method in plain words, a glossary, and technical details.
 
 ### CSV format
@@ -67,6 +77,10 @@ date,item,units
 | 5. Prescribe | Finds the order with the most likely profit within the money, space and waste settings. |
 | 6. Act | Tests four options on 2,000 pretend weeks, writes the purchase order, and redoes everything when new data arrives. |
 
+## Data storage
+
+The system uses file-based storage in the browser (`localStorage`) for sales records, products, users and the change log, and `sessionStorage` for the signed-in session. No database server or setup is needed: storage is created automatically the first time the app opens. All data can be exported as CSV, and `data/sample_sales.csv` is the sample dataset.
+
 ## Project structure
 
 ```
@@ -75,10 +89,11 @@ canteen-restock-advisor/
 ├── css/
 │   └── style.css           Colours, fonts and layout
 ├── js/
-│   └── app.js              The analytics (cleaning, forecasting, optimization, simulation) and screen logic
+│   └── app.js              Analytics (cleaning, forecasting, optimization, simulation), data management, login, reports and screen logic
 ├── data/
 │   └── sample_sales.csv    12 weeks of sample sales (84 days × 8 products)
 ├── docs/
+│   ├── Canteen_Restock_Advisor_Documentation.pdf   Full project documentation with screenshots
 │   └── METHODOLOGY.md      How the analytics work, with formulas
 └── README.md
 ```
@@ -88,4 +103,4 @@ canteen-restock-advisor/
 - The sample data is **made up** for demonstration; real canteen sales would give real recommendations.
 - Sales are treated as roughly normal and independent between products.
 - One delivery per week and one supplier are assumed.
-- Data is saved only in the user's own browser.
+- Data and accounts are saved only in the user's own browser (suitable for a single-device demonstration); a shared deployment would need a server database and stronger password hashing.
