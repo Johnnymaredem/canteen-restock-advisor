@@ -107,50 +107,50 @@ function run(){
   full=solve({...rules,service:Math.max(.95,rules.service),goodwill:Math.max(15,rules.goodwill)}),
   base={q:F.map(f=>Math.round(f.last))};
  {const sp=F.reduce((s,f,i)=>s+f.it.cost*base.q[i],0),sl=F.reduce((s,f,i)=>s+f.it.space*base.q[i],0),k=Math.min(1,rules.budget/sp,rules.space/sl);if(k<1)base.q=base.q.map(x=>Math.floor(x*k))}
- P={rec:{n:'Recommended',d:'Best balance: the most profit your money allows',...rec},lean:{n:'Less waste',d:'Orders fewer perishables; sells out a bit more often',...lean},full:{n:'Never run out',d:'Stocks high so items rarely sell out; more food may be wasted',...full},base:{n:'Copy last week',d:'The usual habit: order what sold last week',...base}};
+ P={rec:{n:'Recommended',d:'Highest expected profit',...rec},lean:{n:'Less waste',d:'Fewer perishables',...lean},full:{n:'Never run out',d:'95% stock coverage',...full},base:{n:'Copy last week',d:'Baseline',...base}};
  for(const k in P)P[k].m=sim(P[k].q);
  renderHead();renderRows(rec,unc);renderOpts();renderPO();renderHist();renderAcc();renderPipe();renderFlags(rec);renderReport();
  const now=rec.q.join(',');if(prevRec&&prevRec.reason){addLog(prevRec.reason,prevRec.q,rec.q)}prevRec={key:now,q:rec.q.slice(),reason:null}}
 
 function renderHead(){const r=P.rec.m,b=P.base.m,lastD=C.dates[C.dates.length-1],units=P.rec.q.reduce((a,c)=>a+c,0),dp=r.mean-b.mean;
- $('#weekline').textContent=`For ${short(add(lastD,1))} to ${short(add(lastD,7))}, based on ${C.dates.length} days of sales`;
- $('#headline').textContent=`Order ${num(units)} items for ${peso(r.spend)} next week`;
- const lim=P.rec.flag||(P.rec.by?`Your ${P.rec.by==='space'?'storage space':'budget'} is what's holding the order back. With more, you could earn more.`:'');
- $('#summary').innerHTML=`You'll likely make about <b>${peso(r.mean)} profit</b>, have stock for <b>${pct(r.fill)} of customers</b>, and throw away only <b>${peso(r.wv)}</b> of food. That's <b>${peso(Math.abs(dp))} ${dp>=0?'more':'less'} profit</b> than just copying last week's sales.`+(lim?`<br><span class="lim">${esc(lim)}</span>`:'');
- $('#kpis').innerHTML=[[peso(r.mean),'likely profit'],[pct(r.fill),'of customers find what they want'],[peso(r.wv),`food thrown away (copying last week: ${peso(b.wv)})`],[pct(r.spend/rules.budget),`of your ${peso(rules.budget)} used`],[pct(r.space/rules.space),`of ${num(rules.space)} storage slots used`]].map(([a,t])=>`<div><b class="n">${a}</b><small>${t}</small></div>`).join('');
- $('#sampleNote').style.display=isSample?'':'none';if(firstHead){$('#start').open=isSample;firstHead=false}}
-let firstHead=true;
+ $('#weekline').textContent=`${short(add(lastD,1))} – ${short(add(lastD,7))}`;
+ $('#headline').innerHTML=`<span class="n">${num(units)}</span> items <span class="dim">·</span> <span class="n">${peso(r.spend)}</span>`;
+ const lim=P.rec.flag||(P.rec.by?`Limited by ${P.rec.by==='space'?'storage space':'budget'}`:'');
+ $('#summary').innerHTML=`<span class="chip ${dp>=0?'good':'warn'}">${dp>=0?'+':'−'}${peso(Math.abs(dp))} vs copying last week</span>`+(lim?`<span class="chip">${esc(lim)}</span>`:'');
+ const k=(lab,val,sub,cls='')=>`<div class="kpi ${cls}"><span>${lab}</span><b class="n">${val}</b><small>${sub}</small></div>`;
+ $('#kpis').innerHTML=k('Expected profit',peso(r.mean),`${peso(r.p10)} – ${peso(r.p90)} range`)+k('Demand met',pct(r.fill),`${num(r.lost)} missed sales`)+k('Food waste',peso(r.wv),`baseline ${peso(b.wv)}`)+k('Budget used',pct(r.spend/rules.budget),`of ${peso(rules.budget)}`)+k('Storage used',pct(r.space/rules.space),`of ${num(rules.space)} slots`);
+ $('#sampleNote').hidden=!isSample}
 
 function renderRows(rec,unc){
  $('#rows').innerHTML=F.map((f,i)=>{const q=rec.q[i],lo=Math.max(0,f.mu-1.2816*f.sd),hi=f.mu+1.2816*f.sd,mn=Math.max(0,Math.min(lo,q,f.last)*.85),mx=Math.max(hi,q,f.last)*1.15+1,x=v=>((v-mn)/(mx-mn)*100).toFixed(2)+'%';
   const cov=Phi((q+.5-f.mu)/f.sd),cut=unc.q[i]-q;let why;
-  if(cut>0&&!rules.service)why=`You'd ideally order ${num(unc.q[i])}, but the ${P.rec.by==='space'?'storage space only fits':'budget only stretches to'} ${num(q)}. Money goes first to the items that earn the most.`;
-  else if(f.it.perish)why=`Spoils quickly, so ordered carefully: enough in about ${pct(cov)} of weeks. Each leftover wastes ${peso(f.it.cost)}.`;
-  else why=`Keeps well, so a little extra is safe: enough in about ${pct(cov)} of weeks. A missed sale costs ${peso(f.it.price-f.it.cost+rules.goodwill)}.`;
-  return`<div class="row"><div class="nm"><b>${esc(f.it.name)}</b><small class="n">will probably sell about ${num(f.mu)}</small></div>
+  if(cut>0&&!rules.service)why=`${P.rec.by==='space'?'Storage':'Budget'}-limited · ideal ${num(unc.q[i])}`;
+  else if(f.it.perish)why=`Perishable · covers ${pct(cov)} of weeks`;
+  else why=`Covers ${pct(cov)} of weeks`;
+  return`<div class="row"><div class="nm"><b>${esc(f.it.name)}</b><small class="n">forecast ${num(f.mu)}</small></div>
   <div class="scale" aria-hidden="true"><span class="tk l">${num(mn)}</span><span class="tk r">${num(mx)}</span><div class="bd" style="left:${x(lo)};width:${((hi-lo)/(mx-mn)*100).toFixed(2)}%"></div><div class="mu" style="left:${x(f.mu)}"></div><div class="ls" style="left:${x(f.last)}"></div><div class="pt" style="left:${x(q)}"></div></div>
   <div class="ord"><b class="n">${num(q)}</b><small class="n">${peso(q*f.it.cost)}</small></div><p class="why">${esc(why)}</p></div>`}).join('')}
 
-function renderOpts(){const all=Object.values(P).map(p=>p.m),lo=Math.min(...all.map(m=>m.p10),0),hi=Math.max(...all.map(m=>m.p90)),x=v=>((v-lo)/(hi-lo)*100).toFixed(1);
+function renderOpts(){const all=Object.values(P).map(p=>p.m),lo0=Math.min(...all.map(m=>m.p10)),hi0=Math.max(...all.map(m=>m.p90)),pd=(hi0-lo0)*.08||1,lo=lo0-pd,hi=hi0+pd,x=v=>((v-lo)/(hi-lo)*100).toFixed(1);
  $('#optRows').innerHTML=Object.entries(P).map(([k,p])=>{const m=p.m,over=m.spend>rules.budget;
   return`<tr class="${k===plan?'sel':''}"><td><label class="radio"><input type="radio" name="plan" value="${k}" ${k===plan?'checked':''}><span><b>${p.n}</b><br><small>${p.d}</small></span></label></td>
-  <td class="r n">${peso(m.spend)}${over?'<br><small class="dn">over your money</small>':''}</td><td class="r n"><b>${peso(m.mean)}</b></td>
+  <td class="r n">${peso(m.spend)}${over?'<br><small class="dn">over budget</small>':''}</td><td class="r n"><b>${peso(m.mean)}</b></td>
   <td><div class="pbar" title="${peso(m.p10)} to ${peso(m.p90)}"><span style="left:${x(m.p10)}%;width:${(x(m.p90)-x(m.p10)).toFixed(1)}%"></span><i style="left:${x(m.mean)}%"></i></div><small class="n">${peso(m.p10)} – ${peso(m.p90)}</small></td>
   <td class="r n">${pct(m.fill)}</td><td class="r n">${num(m.lost)}</td><td class="r n">${peso(m.wv)}</td></tr>`}).join('')}
 
 function renderPO(){const p=P[plan];let tot=0;
  $('#poRows').innerHTML=F.map((f,i)=>{const q=p.q[i];tot+=q*f.it.cost;return`<tr><td>${esc(f.it.name)}</td><td class="r n">${num(q)}</td><td class="r n">${peso(f.it.cost)}</td><td class="r n">${peso(q*f.it.cost)}</td></tr>`}).join('')+`<tr><td><b>Total</b></td><td class="r n"><b>${num(p.q.reduce((a,b)=>a+b,0))}</b></td><td></td><td class="r n"><b>${peso(tot)}</b></td></tr>`;
- $('#poNote').textContent=`Option: ${p.n}. For delivery on ${short(add(C.dates[C.dates.length-1],1))}. Likely profit ${peso(p.m.mean)}; stock for ${pct(p.m.fill)} of customers.`}
+ $('#poNote').textContent=`${p.n} · delivery ${short(add(C.dates[C.dates.length-1],1))} · expected profit ${peso(p.m.mean)}`}
 
-function renderFlags(rec){const f=[];if(rec.flag)f.push(rec.flag);else if(rec.by)f.push(`Your ${rec.by==='space'?'storage space':'budget'} is what's holding the order back. With more, you could earn more.`);
+function renderFlags(rec){const f=[];if(rec.flag)f.push(rec.flag);else if(rec.by)f.push(`${rec.by==='space'?'Storage':'Budget'} is the binding limit.`);
  $('#flags').innerHTML=f.map(t=>`<p class="flag">${esc(t)}</p>`).join('')}
 
 function renderAcc(){let sa=0,se=0;const rows=F.filter(f=>f.bt).map(f=>{const e=(f.bt.f-f.bt.a)/Math.max(1,f.bt.a);sa+=f.bt.a;se+=Math.abs(f.bt.f-f.bt.a);return`<tr><td>${esc(f.it.name)}</td><td class="r n">${num(f.bt.f)}</td><td class="r n">${num(f.bt.a)}</td><td class="r n">${e>=0?'+':''}${Math.round(e*100)}%</td></tr>`});
  $('#accRows').innerHTML=rows.join('')||'<tr><td colspan="4">Needs at least 5 weeks of sales.</td></tr>';
- $('#accH').textContent=sa?`How accurate is the forecast? Off by about ${Math.round(se/sa*100)}% last week`:'How accurate is the forecast?'}
+ $('#accH').textContent=sa?`Forecast accuracy · ${Math.round(se/sa*100)}% error`:'Forecast accuracy'}
 
 function renderPipe(){const tot=F.reduce((s,f)=>s+f.mu,0),avg=C.dates.length?ITEMS.reduce((s,it)=>s+C.series[it.id].reduce((a,b)=>a+b,0),0)/C.dates.length:0;
- $('#pipe').innerHTML=[['1 · Collected',`${num(C.records)} sales records over ${C.dates.length} days`],['2 · Cleaned',`fixed ${C.missing} missing and ${C.outl} wrong entries`],['3 · Described',`${num(avg)} items sold a day on average`],['4 · Predicted',`${num(tot)} items will sell next week`],['5 · Prescribed',`${num(P.rec.q.reduce((a,b)=>a+b,0))} items to order`],['6 · Acted',`purchase order ready: ${P[plan].n}`]].map(([a,b])=>`<div><b>${a}</b><span>${b}</span></div>`).join('')}
+ $('#pipe').innerHTML=[['Records',num(C.records),`${C.dates.length} days`],['Cleaned',num(C.missing+C.outl),`${C.missing} missing · ${C.outl} errors`],['Daily average',num(avg),'items sold'],['Forecast',num(tot),'items next week'],['Order',num(P.rec.q.reduce((a,b)=>a+b,0)),'items recommended']].map(([a,b,c])=>`<div><span>${a}</span><b class="n">${b}</b><small>${c}</small></div>`).join('')}
 
 function renderHist(){const s=$('#hist'),W=s.clientWidth,H=s.clientHeight;if(!W||!C)return;const sel=$('#histItem').value||'all';
  const pick=sel==='all'?F:F.filter(f=>f.it.id===sel);const start=Math.max(0,C.dates.length-56);
@@ -166,12 +166,12 @@ function renderHist(){const s=$('#hist'),W=s.clientWidth,H=s.clientHeight;if(!W|
  s.innerHTML=g+`<line x1="${X(n0-.5)}" x2="${X(n0-.5)}" y1="${m.t}" y2="${H-m.b}" stroke="var(--mute)" stroke-dasharray="3 3"/>
  <polyline points="${line(y,0)}" fill="none" stroke="var(--band)" stroke-width="1.5"/><polyline points="${line(ma,0)}" fill="none" stroke="var(--ink)" stroke-width="2.5"/>
  <polygon points="${band}" fill="var(--acc)" opacity=".18"/><polyline points="${X(n0-1)},${Y(y[n0-1])} ${line(fc,n0)}" fill="none" stroke="var(--acc)" stroke-width="2.5"/>
- <text x="${Math.min(X(n0)+4,W-80)}" y="${m.t+12}" style="fill:var(--acc)">next week</text>`;
- $('#histH').textContent=`${sel==='all'?'All products':pick[0].it.name}: about ${num(fc.reduce((a,b)=>a+b,0))} will sell next week`}
+ <text x="${Math.min(X(n0)+4,W-80)}" y="${m.t+12}" style="fill:var(--acc)">forecast</text>`;
+ $('#histH').textContent=`Sales and forecast · ${num(fc.reduce((a,b)=>a+b,0))} next week`}
 
 function addLog(reason,a,b){const ch=F.map((f,i)=>b[i]!==a[i]?`${f.it.name}: ${a[i]} → ${b[i]}`:null).filter(Boolean);
  LOG.unshift({t:new Date().toLocaleString('en-PH',{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}),r:reason,c:ch.join('; ')||'No change'});LOG=LOG.slice(0,20);store.set('restock.log.v1',LOG);renderLog()}
-function renderLog(){$('#log').innerHTML=LOG.length?LOG.map(l=>`<li><b>${esc(l.t)}</b> · ${esc(l.r)}<br><small>${esc(l.c)}</small></li>`).join(''):'<li class="mute">Nothing yet. Add a day\'s sales in “Your data” to see the order update itself.</li>'}
+function renderLog(){$('#log').innerHTML=LOG.length?LOG.map(l=>`<li><b>${esc(l.t)}</b> · ${esc(l.r)}<br><small>${esc(l.c)}</small></li>`).join(''):'<li class="mute">No changes yet.</li>'}
 
 function syncControls(){$('#rBudget').value=rules.budget;$('#rSpace').value=rules.space;$('#rGood').value=rules.goodwill;$('#rWaste').value=rules.waste;$('#rServ').value=String(rules.service);showVals()}
 function showVals(){$('#vBudget').textContent=peso(rules.budget);$('#vSpace').textContent=num(rules.space)+' slots';$('#vGood').textContent=peso(rules.goodwill)+' a miss';$('#vWaste').textContent=rules.waste+'×'}
@@ -212,13 +212,13 @@ const sess={get(){try{return sessionStorage.getItem('restock.session')}catch(e){
 let USERS=store.get('restock.users.v1')||[{u:'manager',h:hash('manager','manager123'),r:'Manager'},{u:'staff',h:hash('staff','staff123'),r:'Staff'}];
 let ME=null;const isMgr=()=>!!ME&&ME.r==='Manager';
 function signIn(u){ME=USERS.find(x=>x.u===u)||null;document.body.classList.toggle('locked',!ME);$('#login').hidden=!!ME;if(!ME)return;
- $('#who').textContent=`${ME.u} · ${ME.r}`;applyRole();renderUsers();renderReport();requestAnimationFrame(renderHist)}
-function applyRole(){const m=isMgr();document.querySelectorAll('[data-mgr]').forEach(e=>e.disabled=!m);document.querySelectorAll('.mgr-only').forEach(e=>e.hidden=!m);document.querySelectorAll('.mgr-note').forEach(e=>e.hidden=m);document.querySelectorAll('#itemRows input').forEach(e=>e.disabled=!m);renderRecords()}
+ $('#who').textContent=ME.u;$('#role').textContent=ME.r;$('#avatar').textContent=ME.u.slice(0,1);applyRole();renderUsers();renderReport();route()}
+function applyRole(){const m=isMgr();document.querySelectorAll('[data-mgr]').forEach(e=>e.disabled=!m);document.querySelectorAll('.side .mgr-only').forEach(e=>e.hidden=!m);document.querySelectorAll('.mgr-note').forEach(e=>e.hidden=m);document.querySelectorAll('#itemRows input').forEach(e=>e.disabled=!m);renderRecords()}
 function renderUsers(){$('#userRows').innerHTML=USERS.map((x,i)=>`<tr><td>${esc(x.u)}</td><td>${esc(x.r)}</td><td class="r">${ME&&x.u===ME.u?'<small class="mute">signed in</small>':`<button class="ghost sm" data-deluser="${i}">Remove</button>`}</td></tr>`).join('')}
 $('#loginForm').addEventListener('submit',e=>{e.preventDefault();const u=$('#lu').value.trim().toLowerCase(),p=$('#lp').value,x=USERS.find(y=>y.u===u);
  if(!x||x.h!==hash(u,p)){$('#lmsg').textContent='Wrong username or password.';return}
  sess.set(u);$('#lp').value='';$('#lmsg').textContent='';signIn(u);scrollTo(0,0)});
-$('#signOut').addEventListener('click',()=>{sess.set(null);ME=null;document.body.classList.add('locked');$('#login').hidden=false;$('#lu').value='';$('#lu').focus()});
+$('#signOut').addEventListener('click',()=>{sess.set(null);ME=null;document.body.classList.add('locked');$('#login').hidden=false;drawLoginArt();$('#lu').value='';$('#lu').focus()});
 $('#userRows').addEventListener('click',e=>{const i=e.target.dataset.deluser;if(i==null||!isMgr())return;const x=USERS[+i];
  if(x.r==='Manager'&&USERS.filter(y=>y.r==='Manager').length<2){$('#umsg').textContent='Keep at least one Manager.';return}
  USERS.splice(+i,1);store.set('restock.users.v1',USERS);renderUsers();$('#umsg').textContent=`Removed ${x.u}.`});
@@ -280,6 +280,44 @@ $('#dlRep').addEventListener('click',()=>{if(!P)return;const d=reportData(),q=s=
  try{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([txt],{type:'text/csv'}));a.download=`restock_report_${ymd(add(d.lastD,1))}.csv`;document.body.appendChild(a);a.click();a.remove();$('#repMsg').textContent='Report downloaded. If nothing appeared, open the live site in Chrome.'}
  catch(e){copy(txt,'Report copied as CSV.')}});
 
+
+// ---------------- Page navigation (one view per section)
+const VIEWS={dashboard:'Dashboard',order:'Order plan',options:'Options',reports:'Reports',sales:'Sales records',products:'Products',users:'Users'};
+function route(){let v=(location.hash||'#dashboard').slice(1);if(!VIEWS[v]||(v==='users'&&!isMgr()))v='dashboard';
+ document.querySelectorAll('.view').forEach(e=>e.hidden=e.id!=='v-'+v);
+ document.querySelectorAll('.side nav a').forEach(a=>a.classList.toggle('on',a.getAttribute('href')==='#'+v));
+ $('#pageTitle').textContent=VIEWS[v];document.body.classList.remove('menu');scrollTo(0,0);requestAnimationFrame(renderHist)}
+addEventListener('hashchange',route);
+$('#menuBtn').addEventListener('click',()=>document.body.classList.toggle('menu'));
+$('#scrim').addEventListener('click',()=>document.body.classList.remove('menu'));
+
+// ---------------- Sign-in illustration: a canteen shelf with a forecast line
+function drawLoginArt(){const s=$('#loginArt');if(!s||s.childElementCount)return;let sd=11;const rr=()=>(sd=sd*16807%2147483647)/2147483647;
+ let g='<defs><linearGradient id="laBg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1e2126"/><stop offset="1" stop-color="#111215"/></linearGradient><linearGradient id="laGl" x1="0" x2="1"><stop offset="0" stop-color="#cfe8f1"/><stop offset="1" stop-color="#86bccf"/></linearGradient><linearGradient id="laFc" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ff4f00" stop-opacity=".35"/><stop offset="1" stop-color="#ff4f00" stop-opacity="0"/></linearGradient></defs><rect width="600" height="800" fill="url(#laBg)"/>';
+ for(let x=0;x<=600;x+=40)g+=`<line x1="${x}" y1="0" x2="${x}" y2="800" stroke="#fff" stroke-opacity=".035"/>`;
+ for(let y=0;y<=800;y+=40)g+=`<line x1="0" y1="${y}" x2="600" y2="${y}" stroke="#fff" stroke-opacity=".035"/>`;
+ // forecast line
+ const pts=[];let v=150;for(let i=0;i<14;i++){v+= -6+rr()*8-(i%7===5?18:0)+(i%7===6?20:0);pts.push([40+i*36,v])}
+ const hist=pts.slice(0,10),fc=pts.slice(9);
+ g+=`<polygon points="${fc.map((p,i)=>`${p[0]},${p[1]-4-i*3}`).join(' ')} ${fc.slice().reverse().map((p,i,A)=>`${p[0]},${p[1]+4+(A.length-1-i)*3}`).join(' ')}" fill="#ff4f00" opacity=".14"/>`;
+ g+=`<polyline points="${hist.map(p=>p.join(',')).join(' ')}" fill="none" stroke="#9a9ea6" stroke-width="2.5" stroke-linejoin="round"/>`;
+ g+=`<polyline points="${fc.map(p=>p.join(',')).join(' ')}" fill="none" stroke="#ff4f00" stroke-width="3" stroke-dasharray="7 5" stroke-linejoin="round"/>`;
+ hist.forEach(p=>g+=`<circle cx="${p[0]}" cy="${p[1]}" r="3.5" fill="#1e2126" stroke="#9a9ea6" stroke-width="2"/>`);
+ g+=`<circle cx="${fc[fc.length-1][0]}" cy="${fc[fc.length-1][1]}" r="6" fill="#ff4f00"/>`;
+ // shelves
+ [250,430,610].forEach(y=>{g+=`<rect x="24" y="${y}" width="552" height="12" rx="2" fill="#30343a"/><rect x="24" y="${y+12}" width="552" height="14" fill="#000" opacity=".28"/>`});
+ // shelf 1: water and iced tea bottles
+ for(let i=0;i<9;i++){const x=46+i*58,tea=i%3===2,h=112+(i%2)*8,col=tea?'#d79a3a':'url(#laGl)';
+  g+=`<g transform="translate(${x},${250-h})"><rect x="7" y="0" width="14" height="11" rx="2" fill="${tea?'#7a3210':'#e9eaec'}"/><path d="M5 11h18l5 16v${h-33}a6 6 0 0 1-6 6H6a6 6 0 0 1-6-6V27z" fill="${col}"/><rect x="0" y="${Math.round(h*.5)}" width="28" height="20" fill="${tea?'#f4dcae':'#fff'}" opacity=".9"/><rect x="4" y="30" width="4" height="${h-62}" rx="2" fill="#fff" opacity=".35"/></g>`}
+ // shelf 2: noodle cups and cracker boxes
+ for(let i=0;i<5;i++){const x=42+i*62;g+=`<g transform="translate(${x},${430-76})"><path d="M0 0h52l-6 76H6z" fill="#ff4f00"/><rect x="-2" y="-6" width="56" height="8" rx="2" fill="#e9eaec"/><rect x="5" y="24" width="42" height="17" fill="#fff" opacity=".92"/><rect x="10" y="30" width="24" height="5" fill="#ff4f00" opacity=".75"/></g>`}
+ for(let i=0;i<3;i++){const x=368+i*66;g+=`<g transform="translate(${x},${430-98})"><rect width="58" height="98" rx="3" fill="#e8c547"/><rect y="16" width="58" height="28" fill="#2f5f9e"/><rect x="9" y="60" width="40" height="5" rx="2" fill="#8a6d10" opacity=".5"/><rect x="9" y="72" width="26" height="5" rx="2" fill="#8a6d10" opacity=".35"/></g>`}
+ // shelf 3: pandesal loaves and bananas
+ for(let i=0;i<4;i++){const x=80+i*72;g+=`<g transform="translate(${x},610)"><ellipse cy="-24" rx="32" ry="24" fill="#b87a35"/><ellipse cy="-28" rx="27" ry="17" fill="#dca35e"/><path d="M-14 -38q4 6 0 13M0 -42q4 7 0 15M14 -38q4 6 0 13" stroke="#a5682a" stroke-width="3" fill="none" stroke-linecap="round"/></g>`}
+ g+='<rect x="452" y="538" width="8" height="16" rx="3" fill="#6b4a1e"/>';
+ for(let k=0;k<4;k++){const d=`M456 552 C ${424-k*10} ${560+k*6}, ${430-k*6} ${596}, ${478+k*22} ${604-k*2}`;g+=`<path d="${d}" stroke="#b8921c" stroke-width="15" fill="none" stroke-linecap="round"/><path d="${d}" stroke="${k%2?'#eec93a':'#f6d84a'}" stroke-width="11" fill="none" stroke-linecap="round"/>`}
+ s.innerHTML=g}
+
 $('#jsWarn')?.remove();renderItems();fillRecItem();renderLog();pipeline(true);
-{const su=sess.get();if(su&&USERS.some(x=>x.u===su))signIn(su);else{document.body.classList.add('locked');$('#login').hidden=false}}
+{const su=sess.get();if(su&&USERS.some(x=>x.u===su))signIn(su);else{document.body.classList.add('locked');$('#login').hidden=false;drawLoginArt()}}
 }
